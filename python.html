@@ -64,10 +64,10 @@
 
   <div class="panel">
     <label for="code">Python code</label>
-    <textarea id="code" spellcheck="false"></textarea>
+    <textarea id="code" spellcheck="false" autocomplete="off" placeholder="Paste or type your Python code here"></textarea>
     <div class="buttons">
       <button id="run" disabled>Loading Python…</button>
-      <button id="reset" class="secondary" type="button">Reset example</button>
+      <button id="reset" class="secondary" type="button">Load example</button>
       <button id="clear" class="secondary" type="button">Clear code</button>
       <span id="status" role="status" aria-live="polite">Starting Python in your browser (first load takes ~10–20 seconds)…</span>
     </div>
@@ -84,7 +84,7 @@
   </div>
 </main>
 
-<!-- Starting example: replace everything between these two script tags to change it -->
+<!-- Code for the "Load example" button: replace everything between these two script tags to change it -->
 <script id="starter" type="text/plain">import numpy as np
 import matplotlib.pyplot as plt
 
@@ -132,7 +132,7 @@ plt.show()
   const plots = document.getElementById("plots");
   const starter = document.getElementById("starter").textContent;
 
-  codeBox.value = starter;
+  codeBox.value = "";  // the box starts empty; "Load example" fills in the starter code
   resetBtn.addEventListener("click", () => { codeBox.value = starter; });
   clearBtn.addEventListener("click", () => { codeBox.value = ""; codeBox.focus(); });
 
