@@ -54,13 +54,26 @@
   }
   pre#output.error { color: var(--error); }
   #plots img { max-width: 100%; height: auto; display: block; margin: 8px auto 0; background: #fff; border-radius: 6px; }
+  .field { margin-top: 18px; }
+  .field label { margin-bottom: 2px; }
+  .field .hint { margin: 0 0 6px; }
+  .field textarea, .field input {
+    width: 100%; min-height: 0; font: inherit; white-space: pre-wrap;
+    background: var(--code-bg); color: var(--text);
+    border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px;
+  }
+  .field textarea { min-height: 120px; }
+  .field [aria-invalid="true"] { border-color: var(--error); }
+  input:focus-visible { outline: 3px solid var(--accent2); outline-offset: 2px; }
+  #export { background: var(--accent); color: var(--accent-text); }
+  #exportMsg.error { color: var(--error); font-weight: 600; }
   .hint { color: var(--muted); font-size: .9rem; margin: 8px 0 0; }
 </style>
 </head>
 <body>
 <main>
   <h1>Python Lab</h1>
-  <p class="sub">Type or paste Python code below and press <strong>Run</strong>. Printed results show under Output, and any matplotlib graphs show under Graph. Libraries like numpy, matplotlib, pandas, scipy, and sympy load automatically. Nothing to install.</p>
+  <p class="sub">Type or paste Python code below and press <strong>Run</strong>. Printed results show under Output, and any matplotlib graphs show under Graph. When you finish, explain and summarize your results at the bottom of the page and export everything to a PDF. Libraries like numpy, matplotlib, pandas, scipy, and sympy load automatically. Nothing to install.</p>
 
   <div class="panel">
     <label for="code">Python code</label>
@@ -81,9 +94,34 @@
     <h2>Graph</h2>
     <div id="plots"><p class="hint">Graphs will appear here after you run code that uses matplotlib.</p></div>
   </div>
+
+  <div class="panel">
+    <h2>Explain and summarize</h2>
+    <p class="hint">Change one number in the code to a value you pick yourself, so your results are your own. Press <strong>Run</strong> again, fill in all three boxes, then export. The PDF holds your code, output, graph and answers.</p>
+    <div class="field">
+      <label for="myValue">1. My own value</label>
+      <p class="hint" id="myValueHint">Which number did you change, and what did you change it to? Example: I changed target from 2000 to 2350.</p>
+      <input id="myValue" type="text" autocomplete="off" aria-describedby="myValueHint">
+    </div>
+    <div class="field">
+      <label for="explain">2. Explain</label>
+      <p class="hint" id="explainHint">What does the code do, and what changed in the output and the graph when you used your value? Why?</p>
+      <textarea id="explain" aria-describedby="explainHint"></textarea>
+    </div>
+    <div class="field">
+      <label for="summary">3. Summarize</label>
+      <p class="hint" id="summaryHint">In two or three sentences, what do your results mean for the real situation? Include units.</p>
+      <textarea id="summary" aria-describedby="summaryHint"></textarea>
+    </div>
+    <div class="buttons">
+      <button id="export" type="button">Export to PDF</button>
+      <span id="exportMsg" role="status" aria-live="polite"></span>
+    </div>
+  </div>
 </main>
 
 <script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jspdf@4.2.1/dist/jspdf.umd.min.js" integrity="sha384-qovJwSBbRDPP5cEjCp8S0UP66wrvnjaa60XMOGzTNanrThcrGfXfnZkvgY8N1KT3" crossorigin="anonymous"></script>
 <script>
   const codeBox = document.getElementById("code");
   const runBtn = document.getElementById("run");
@@ -139,9 +177,17 @@ def _run_student_code(code):
             images.append(base64.b64encode(buf.getvalue()).decode())
         plt.close("all")
     return images
+
+def _pdf_font(name):
+    # matplotlib's own fonts, so the PDF can show symbols such as \u03c0, \u2264 and \u00b2
+    import os, matplotlib
+    path = os.path.join(matplotlib.get_data_path(), "fonts", "ttf", name)
+    with open(path, "rb") as f:
+        return base64.b64encode(f.read()).decode()
 `;
 
   let pyodide;
+  let lastRun = null;  // the code and graphs from the most recent Run, for the PDF
   async function start() {
     try {
       pyodide = await loadPyodide();
@@ -161,16 +207,21 @@ def _run_student_code(code):
 
   runBtn.addEventListener("click", async () => {
     runBtn.disabled = true;
+    exportBtn.disabled = true;
+    say("");
+    const code = codeBox.value;
+    lastRun = null;
+    let graphs = [];
     output.textContent = "";
     output.classList.remove("error");
     plots.innerHTML = "";
     try {
       // Automatically load any libraries the code imports (pandas, scipy, sympy, ...)
       statusEl.textContent = "Loading libraries…";
-      await pyodide.loadPackagesFromImports(codeBox.value);
+      await pyodide.loadPackagesFromImports(code);
       statusEl.textContent = "Running…";
       const run = pyodide.globals.get("_run_student_code");
-      const result = run(codeBox.value);
+      const result = run(code);
       const images = result.toJs();
       result.destroy(); run.destroy();
       if (images.length === 0) {
@@ -181,6 +232,7 @@ def _run_student_code(code):
         img.src = "data:image/png;base64," + b64;
         img.alt = "Graph " + (i + 1) + " produced by the Python code";
         plots.appendChild(img);
+        graphs.push(img);
       });
       statusEl.textContent = "Done.";
     } catch (err) {
@@ -188,7 +240,136 @@ def _run_student_code(code):
       output.classList.add("error");
       statusEl.textContent = "There was an error — see Output.";
     } finally {
+      lastRun = { code, graphs };
       runBtn.disabled = false;
+      exportBtn.disabled = false;
+    }
+  });
+
+  /* ---------- Export to PDF ---------- */
+  const exportBtn = document.getElementById("export");
+  const exportMsg = document.getElementById("exportMsg");
+  const answers = ["myValue", "explain", "summary"].map((id) => document.getElementById(id));
+
+  function say(text, isError) {
+    exportMsg.textContent = text;
+    exportMsg.classList.toggle("error", !!isError);
+  }
+
+  // Textbook programs mark the number to change. True if it still has the value from the book.
+  function valueNotChanged(code) {
+    const m = code.match(/# CHANGE THIS NUMBER:.*\(it was (-?[\d.]+)\)\s*\n\s*\w+\s*=\s*(-?[\d.]+)\s*(?:#.*)?(?:\n|$)/);
+    return !!m && Number(m[1]) === Number(m[2]);
+  }
+
+  // What still has to be done before exporting: [message, box to go to], or null
+  function problem() {
+    if (!lastRun) return ["Run your code first, so the PDF has your output and graph.", codeBox];
+    if (codeBox.value !== lastRun.code) return ["The code has changed since you last ran it. Press Run again, then export.", runBtn];
+    if (valueNotChanged(lastRun.code)) return ["The code still has the number from the textbook. Look for CHANGE THIS NUMBER, put in your own value and press Run.", codeBox];
+    const empty = answers.filter((box) => !box.value.trim());
+    answers.forEach((box) => box.setAttribute("aria-invalid", String(empty.includes(box))));
+    if (empty.length) return ["Fill in all three boxes before you export.", empty[0]];
+    return null;
+  }
+  answers.forEach((box) => box.addEventListener("input", () => { box.removeAttribute("aria-invalid"); say(""); }));
+
+  const FONTS = [["DejaVuSans.ttf", "Sans", "normal"], ["DejaVuSans-Bold.ttf", "Sans", "bold"], ["DejaVuSansMono.ttf", "Mono", "normal"]];
+  let fontData = null;
+
+  function buildPdf() {
+    if (!fontData) {
+      const get = pyodide.globals.get("_pdf_font");
+      fontData = FONTS.map(([file]) => get(file));
+      get.destroy();
+    }
+    const doc = new window.jspdf.jsPDF({ unit: "pt", format: "letter", compress: true });
+    FONTS.forEach(([file, name, style], i) => { doc.addFileToVFS(file, fontData[i]); doc.addFont(file, name, style); });
+    doc.setProperties({ title: "Python Lab" });
+    const M = 54, W = doc.internal.pageSize.getWidth() - 2 * M, BOTTOM = doc.internal.pageSize.getHeight() - M;
+    let y = M;
+    const room = (h) => { if (y + h > BOTTOM) { doc.addPage(); y = M; } };
+
+    // Characters the font does not have (emoji, for example) become a box
+    const clean = (text) => {
+      const font = doc.getFont().metadata;
+      return Array.from(text.replace(/\r\n?/g, "\n"))
+        .map((c) => c === "\n" || c === "\t" ? c : c.codePointAt(0) < 0x10000 && font.characterToGlyph(c.codePointAt(0)) ? c : "\u25a1").join("");
+    };
+    const heading = (text, keep) => {
+      room(30 + keep);
+      y += 12;
+      doc.setFont("Sans", "bold"); doc.setFontSize(12.5); doc.setTextColor(12, 35, 64);
+      doc.text(text, M, y + 10);
+      y += 22;
+    };
+    const mono = (text) => {
+      const size = 8.5, lh = 11.5, pad = 8;
+      doc.setFont("Mono", "normal"); doc.setFontSize(size);
+      const cols = Math.floor((W - 2 * pad) / (size * 0.6021));
+      const lines = [];
+      clean(text).split("\n").forEach((line) => {
+        let out = "";
+        for (const c of line) out += c === "\t" ? " ".repeat(8 - out.length % 8) : c;
+        do { lines.push(out.slice(0, cols)); out = out.slice(cols); } while (out);
+      });
+      lines.forEach((line) => {
+        room(lh);
+        doc.setFillColor(244, 244, 241); doc.rect(M, y, W, lh + 0.3, "F");
+        doc.setTextColor(29, 29, 31);
+        if (line.trim()) doc.text(line, M + pad, y + 8.5);
+        y += lh;
+      });
+    };
+    const prose = (text) => {
+      doc.setFont("Sans", "normal"); doc.setFontSize(10.5); doc.setTextColor(29, 29, 31);
+      doc.splitTextToSize(clean(text), W).forEach((line) => { room(15); if (line.trim()) doc.text(line, M, y + 10); y += 15; });
+    };
+
+    doc.setFont("Sans", "bold"); doc.setFontSize(18); doc.setTextColor(12, 35, 64);
+    doc.text("Python Lab", M, y + 14);
+    y += 24;
+
+    heading("Python code", 24);
+    mono(lastRun.code.replace(/\s+$/, ""));
+    heading("Output", 24);
+    mono(output.textContent.trim() ? output.textContent.replace(/^\n+|\s+$/g, "") : "(nothing was printed)");
+    lastRun.graphs.forEach((img, i) => {
+      const scale = Math.min(W / img.naturalWidth, (BOTTOM - M - 40) / img.naturalHeight, 0.62);
+      const w = img.naturalWidth * scale, h = img.naturalHeight * scale;
+      heading(lastRun.graphs.length > 1 ? "Graph " + (i + 1) : "Graph", h);
+      doc.addImage(img.src, "PNG", M + (W - w) / 2, y, w, h);
+      y += h;
+    });
+    ["My own value", "Explain", "Summarize"].forEach((title, i) => {
+      heading(title, 15);
+      prose(answers[i].value.trim());
+    });
+
+    const pages = doc.getNumberOfPages();
+    for (let i = 1; i <= pages; i++) {
+      doc.setPage(i);
+      doc.setFont("Sans", "normal"); doc.setFontSize(8.5); doc.setTextColor(92, 92, 102);
+      doc.text("Page " + i + " of " + pages, M + W, BOTTOM + 24, { align: "right" });
+    }
+    return doc;
+  }
+
+  exportBtn.addEventListener("click", async () => {
+    const p = problem();
+    if (p) { say(p[0], true); p[1].focus(); return; }
+    if (!window.jspdf) { say("The PDF tool did not load. Copy your answers somewhere safe, check your internet connection and refresh.", true); return; }
+    exportBtn.disabled = true;
+    say("Making your PDF…");
+    await new Promise((done) => setTimeout(done, 30));  // let the message appear
+    try {
+      await Promise.all(lastRun.graphs.map((img) => img.decode()));
+      buildPdf().save("python-lab.pdf");
+      say("Done. Look for python-lab.pdf in your downloads.");
+    } catch (err) {
+      say("The PDF could not be made: " + (err.message || err), true);
+    } finally {
+      exportBtn.disabled = false;
     }
   });
 
